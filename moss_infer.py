@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -420,23 +421,23 @@ def main():
     start = time.monotonic()
     generated_tokens = 0
     prefix = args.audio_key_prefix.rstrip("/")
-    with args.output.open("a", encoding="utf-8", buffering=1) as handle:
-        progress = tqdm(
-            total=len(audio_files),
-            initial=len(done),
-            unit="sample",
-            dynamic_ncols=True,
+    progress = tqdm(
+        total=len(audio_files),
+        initial=len(done),
+        unit="sample",
+        dynamic_ncols=True,
+    )
+    for batch_start in range(0, len(pending), args.batch_size):
+        batch_paths = pending[batch_start : batch_start + args.batch_size]
+        responses, batch_tokens = generate_batch(
+            model,
+            processor,
+            batch_paths,
+            [prompt_by_id[path.stem] for path in batch_paths],
+            args,
         )
-        for batch_start in range(0, len(pending), args.batch_size):
-            batch_paths = pending[batch_start : batch_start + args.batch_size]
-            responses, batch_tokens = generate_batch(
-                model,
-                processor,
-                batch_paths,
-                [prompt_by_id[path.stem] for path in batch_paths],
-                args,
-            )
-            generated_tokens += batch_tokens
+        generated_tokens += batch_tokens
+        with args.output.open("a", encoding="utf-8", buffering=1) as handle:
             for audio_path, response in zip(batch_paths, responses):
                 row = {
                     "id": audio_path.stem,
@@ -445,8 +446,9 @@ def main():
                 }
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
             handle.flush()
-            progress.update(len(batch_paths))
-            progress.set_postfix(tokens=generated_tokens)
+            os.fsync(handle.fileno())
+        progress.update(len(batch_paths))
+        progress.set_postfix(tokens=generated_tokens)
 
     elapsed = time.monotonic() - start
     print(
